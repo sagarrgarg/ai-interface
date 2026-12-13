@@ -39,7 +39,7 @@ class TestRouter(IntegrationTestCase):
 	def vision_only(self, *models):
 		"""LiteLLM's catalog says only `models` (Flow Model names) read images."""
 		ids = {frappe.db.get_value("Flow Model", m, "model_id") for m in models}
-		return patch("litellm.supports_vision", side_effect=lambda mid: mid in ids)
+		return patch("litellm.get_model_info", side_effect=lambda mid: {"supports_vision": mid in ids})
 
 	def test_the_default_model_serves_a_plain_call(self):
 		self.assertEqual(_chain(_settings(default_model=self.default)), [{"provider": "openai", "model": self.default}])

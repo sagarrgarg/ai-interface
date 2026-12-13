@@ -7,7 +7,7 @@ from frappe import _
 from frappe.utils import flt
 
 from ai_interface.providers.base import ProviderResponse
-from ai_interface.providers.litellm_provider import LiteLLMProvider
+from ai_interface import providers
 from ai_interface.services import budget, flow_models, privacy, router
 
 
@@ -207,7 +207,7 @@ def _execute_ai_call(
 			{
 				"status": "Completed",
 				"provider": step["provider"],
-				"model": response.model or step["model"],
+				"model": step["model"],  # the Flow Model, as the dashboard groups calls
 				"attempts": index + 1,
 				"output_text": privacy.for_storage(response.content, log.calling_app) if retain_payloads else "",
 				"input_tokens": response.input_tokens,
@@ -252,7 +252,7 @@ def _attempt_call(
 	"""One call on a Flow Model (`provider_doc`: flow_models.target). Raises on failure so the caller can decide to
 	retry. `model` is the Flow Model's name; the call goes out on its LiteLLM route."""
 	credential, auth_type = provider_doc.get_credential()
-	provider_instance = LiteLLMProvider()
+	provider_instance = providers.adapter()
 	model = provider_doc.model_id
 	messages = [{"role": "user", "content": rendered_prompt}]
 

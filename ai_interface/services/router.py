@@ -51,7 +51,9 @@ def build_chain(
 	background job.
 	"""
 	requirements = _requirements(needs, prompt)
-	candidates = _candidates(settings, model or provider, template, function_type, calling_app, requirements)
+	# Before Flow, callers named a provider and a model on it; the provider is the Flow Model now.
+	named = provider if provider and frappe.db.exists("Flow Model", provider) else (model or provider)
+	candidates = _candidates(settings, named, template, function_type, calling_app, requirements)
 	if not candidates:
 		frappe.throw(
 			_("No AI model is set. Set a Default Model (a Flow Model) in AI Settings, or add a routing rule."),

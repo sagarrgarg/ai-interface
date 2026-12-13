@@ -43,7 +43,7 @@ from frappe import _
 from frappe.utils import add_to_date, now_datetime
 
 from ai_interface.providers.base import CompletionRequest, ProviderRefusal
-from ai_interface.providers.litellm_provider import LiteLLMProvider
+from ai_interface import providers
 from ai_interface.services import ai_client, budget, flow_models, privacy, router
 from ai_interface.services.chat import _parse_json, _system_blocks
 
@@ -149,7 +149,7 @@ def run(batch: str, items: list[dict], max_tokens: int, effort: str | None = Non
 	settings = frappe.get_single("AI Settings")
 	target = flow_models.target(doc.model)
 	credential, auth_type = target.get_credential()
-	adapter = LiteLLMProvider()
+	adapter = providers.adapter()
 	schema = json.loads(doc.output_schema) if doc.output_schema else None
 	rate = ai_client._exchange_rate(target, ai_client._base_currency())
 	ok = failed = 0

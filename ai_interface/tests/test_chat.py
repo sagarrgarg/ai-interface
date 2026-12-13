@@ -1,8 +1,8 @@
 """Full requests (services/chat.run) and the adapters' complete().
 
-A scripted adapter is registered as a real AI Provider Type, so routing, fallback, budgets,
-logging and cost all run for real; only the vendor is fake. The Anthropic, OpenAI-format and
-Claude CLI adapters are then checked against mocked clients. Nothing touches the network.
+A scripted adapter stands in for LiteLLM (providers.adapter), on Frappe Flow Models made for the test, so routing,
+fallback, budgets, logging and cost all run for real; only the vendor is fake. The LiteLLM adapter itself is checked
+in test_litellm_provider. Nothing touches the network.
 """
 
 import json
@@ -13,7 +13,6 @@ from unittest.mock import MagicMock, patch
 import frappe
 from frappe.tests.utils import FrappeTestCase
 
-from ai_interface.providers.anthropic_provider import AnthropicProvider
 from ai_interface.providers.base import (
 	BaseProvider,
 	CompletionRequest,
@@ -22,7 +21,6 @@ from ai_interface.providers.base import (
 	ProviderResponse,
 	ToolCall,
 )
-from ai_interface.providers.openai_compatible import OpenAICompatibleProvider
 from ai_interface.services import chat
 from ai_interface.tests.utils import PREFIX, cleanup, make_provider, make_provider_type
 
@@ -58,7 +56,7 @@ class ScriptedAdapter(BaseProvider):
 		return []
 
 	def complete(self, request, credential="", auth_type="API Key", api_base_url="", timeout=120):
-		key = api_base_url or "main"
+		key = (api_base_url or "main").removeprefix("https://").removesuffix(".test")
 		ScriptedAdapter.seen.append((key, json.loads(json.dumps(request.messages, default=str)), request))
 		item = ScriptedAdapter.script[key].pop(0)
 		if isinstance(item, Exception):
@@ -74,12 +72,10 @@ class ScriptedAdapter(BaseProvider):
 		}
 
 
-class PlainAdapter(ScriptedAdapter):
-	FEATURES = frozenset({"system", "json"})  # no tools
-
-
-def answer(text="", calls=None, stop="end_turn", cache_read=0, cache_write=0):
+def answer(text="", calls=None, stop="end_turn", cache_read=0, cache_write=0, cost=0.0092):
+	"""A scripted answer; `cost` is what LiteLLM would price it at (USD), as the LiteLLM adapter reports it."""
 	return ProviderResponse(
+		raw_response={"cost_usd": cost},
 		content=text,
 		input_tokens=1000,
 		output_tokens=100,
@@ -98,20 +94,15 @@ class TestChatRun(FrappeTestCase):
 		super().setUpClass()
 		cleanup()
 		make_provider_type(TYPE_FAKE, adapter_path="ai_interface.tests.test_chat.ScriptedAdapter")
-		make_provider_type(TYPE_PLAIN, adapter_path="ai_interface.tests.test_chat.PlainAdapter")
 		model = {"model_id": "m-1", "cost_in": 0.000004, "cost_out": 0.00002, "supports_tools": 1}
 		make_provider(P_MAIN, TYPE_FAKE, models=[model], api_base_url="main")
 		make_provider(P_BACKUP, TYPE_FAKE, models=[model], api_base_url="backup")
-		make_provider(P_PLAIN, TYPE_PLAIN, models=[model], api_base_url="main")
+		make_provider(P_PLAIN, TYPE_PLAIN, models=[{"model_id": "m-plain"}], api_base_url="main")
 		frappe.db.commit()
 
 	@classmethod
 	def tearDownClass(cls):
 		cleanup()
-		for name in (TYPE_FAKE, TYPE_PLAIN):
-			if frappe.db.exists("AI Provider Type", name):
-				frappe.delete_doc("AI Provider Type", name, force=True, ignore_permissions=True)
-		frappe.db.commit()
 		super().tearDownClass()
 
 	def setUp(self):
@@ -254,20 +245,20 @@ class TestChatRun(FrappeTestCase):
 	# ---- routing, fallback, refusals
 
 	def test_a_provider_that_cannot_do_tools_is_skipped(self):
-		with self.assertRaises(frappe.ValidationError):
-			self.go(
-				provider=P_PLAIN, prompt="x", tools=[{"name": "t", "tier": "read", "run": lambda i, c: ""}]
-			)
+		# LiteLLM's catalog says the plain model does not use tools
+		with patch("litellm.get_model_info", side_effect=lambda mid: {"supports_function_calling": mid != "openai/m-plain"}), \
+			 self.assertRaises(frappe.ValidationError):  # fmt: skip
+			self.go(provider=P_PLAIN, prompt="x", tools=[{"name": "t", "tier": "read", "run": lambda i, c: ""}])
 
 	def test_retryable_failure_moves_to_the_next_provider(self):
 		ScriptedAdapter.script["main"] = [ProviderHTTPError("busy", 429)]
 		ScriptedAdapter.script["backup"] = [answer("from backup")]
 		with patch(
 			"ai_interface.services.router.build_chain",
-			return_value=[{"provider": P_MAIN, "model": "m-1"}, {"provider": P_BACKUP, "model": "m-1"}],
+			return_value=[{"provider": "openai", "model": P_MAIN}, {"provider": "openai", "model": P_BACKUP}],
 		):
 			r = self.go(prompt="x")
-		self.assertEqual((r.text, r.provider), ("from backup", P_BACKUP))
+		self.assertEqual((r.text, r.provider, r.model), ("from backup", "openai", P_BACKUP))
 		self.assertEqual(frappe.db.get_value("AI Call Log", r.logs[0], "error_type"), "Rate Limit")
 
 	def test_auth_failure_stops_the_chain(self):
@@ -275,7 +266,7 @@ class TestChatRun(FrappeTestCase):
 		ScriptedAdapter.script["backup"] = [answer("never")]
 		with patch(
 			"ai_interface.services.router.build_chain",
-			return_value=[{"provider": P_MAIN, "model": "m-1"}, {"provider": P_BACKUP, "model": "m-1"}],
+			return_value=[{"provider": "openai", "model": P_MAIN}, {"provider": "openai", "model": P_BACKUP}],
 		):
 			with self.assertRaises(chat.AIRequestFailed):
 				self.go(prompt="x")
@@ -362,226 +353,3 @@ def _anthropic_response(content, stop="end_turn"):
 	)
 	resp.model_dump.return_value = {}
 	return resp
-
-
-class TestAdapters(FrappeTestCase):
-	def test_anthropic_reads_text_blocks_not_the_first_block(self):
-		thinking = _block(type="thinking", thinking="", signature="sig")
-		resp = _anthropic_response([thinking, _block(type="text", text="Hello")])
-		client = MagicMock()
-		client.messages.create.return_value = resp
-		with patch.object(AnthropicProvider, "_get_client", return_value=client):
-			out = AnthropicProvider().chat([{"role": "user", "content": "hi"}], "claude-opus-5-5", 100)
-		self.assertEqual(out.content, "Hello")
-		self.assertNotIn(
-			"temperature", client.messages.create.call_args.kwargs, "current models reject temperature"
-		)
-
-	def test_anthropic_full_request(self):
-		resp = _anthropic_response(
-			[
-				_block(type="text", text="calling"),
-				_block(type="tool_use", id="t1", name="price_for", input={"item": "x"}),
-			],
-			stop="tool_use",
-		)
-		client = MagicMock()
-		client.messages.create.return_value = resp
-		req = CompletionRequest(
-			messages=[{"role": "user", "content": "q"}],
-			model="claude-opus-5-5",
-			max_tokens=2000,
-			system=[{"text": "persona", "cache": True}, {"text": "task", "cache": False}],
-			output_schema=SCHEMA,
-			effort="low",
-			cache_ttl="1h",
-			tools=[
-				{"name": "price_for", "description": "d", "input_schema": {"type": "object"}, "strict": True},
-				{"type": "web_fetch_20260209", "name": "web_fetch"},
-			],
-		)
-		with patch.object(AnthropicProvider, "_get_client", return_value=client):
-			out = AnthropicProvider().complete(req)
-		kw = client.messages.create.call_args.kwargs
-		self.assertEqual(
-			kw["system"][0],
-			{"type": "text", "text": "persona", "cache_control": {"type": "ephemeral", "ttl": "1h"}},
-		)
-		self.assertNotIn("cache_control", kw["system"][1])
-		self.assertEqual(
-			kw["output_config"], {"effort": "low", "format": {"type": "json_schema", "schema": SCHEMA}}
-		)
-		self.assertEqual(kw["tools"][0]["strict"], True)
-		self.assertEqual(kw["tools"][1], {"type": "web_fetch_20260209", "name": "web_fetch"})
-		self.assertEqual(out.tool_calls[0].name, "price_for")
-		self.assertEqual((out.cache_read_tokens, out.cache_write_tokens, out.stop_reason), (7, 3, "tool_use"))
-		self.assertIs(out.assistant_message["content"], resp.content, "blocks go back unchanged")
-		msg = AnthropicProvider().tool_results_message(
-			[{"id": "t1", "content": "1", "is_error": False}, {"id": "t2", "content": "x", "is_error": True}]
-		)
-		self.assertEqual(
-			msg["content"][1], {"type": "tool_result", "tool_use_id": "t2", "content": "x", "is_error": True}
-		)
-
-	def test_anthropic_refusal(self):
-		resp = _anthropic_response([], stop="refusal")
-		resp.stop_details = SimpleNamespace(category="cyber")
-		client = MagicMock()
-		client.messages.create.return_value = resp
-		with patch.object(AnthropicProvider, "_get_client", return_value=client):
-			with self.assertRaises(ProviderRefusal):
-				AnthropicProvider().complete(CompletionRequest(messages=[], model="m", max_tokens=10))
-
-	def test_openai_format_full_request(self):
-		adapter = OpenAICompatibleProvider()
-		adapter.config = {"base_url": "https://x.invalid", "chat_path": "/v1/chat/completions"}
-		reply = {
-			"choices": [
-				{
-					"finish_reason": "tool_calls",
-					"message": {
-						"role": "assistant",
-						"content": None,
-						"tool_calls": [
-							{
-								"id": "c1",
-								"type": "function",
-								"function": {"name": "f", "arguments": '{"a": 1}'},
-							}
-						],
-					},
-				}
-			],
-			"usage": {
-				"prompt_tokens": 5,
-				"completion_tokens": 2,
-				"prompt_tokens_details": {"cached_tokens": 4},
-			},
-		}
-		with patch.object(OpenAICompatibleProvider, "_post", return_value=reply) as post:
-			out = adapter.complete(
-				CompletionRequest(
-					messages=[{"role": "user", "content": "q"}],
-					model="gpt",
-					max_tokens=50,
-					system=[{"text": "sys"}],
-					output_schema=SCHEMA,
-					tools=[
-						{"name": "f", "input_schema": {"type": "object"}},
-						{"type": "web_search_20260209"},
-					],
-				)
-			)
-		payload = post.call_args.args[1]
-		self.assertEqual(payload["messages"][0], {"role": "system", "content": "sys"})
-		self.assertEqual(payload["response_format"]["json_schema"]["schema"], SCHEMA)
-		self.assertEqual(len(payload["tools"]), 1, "vendor server tools are not sent to other vendors")
-		self.assertEqual(
-			(out.stop_reason, out.tool_calls[0].input, out.cache_read_tokens), ("tool_use", {"a": 1}, 4)
-		)
-		self.assertEqual(out.input_tokens, 1, "cached tokens are not counted twice")
-		self.assertEqual(
-			adapter.tool_results_message([{"id": "c1", "content": "r"}]),
-			[{"role": "tool", "tool_call_id": "c1", "content": "r"}],
-		)
-
-	def test_claude_cli_runs_isolated(self):
-		from ai_interface.providers import claude_code_provider as cc
-
-		done = SimpleNamespace(
-			returncode=0, stdout=json.dumps({"result": '{"a": 1}', "usage": {}}), stderr=""
-		)
-		with (
-			patch.object(cc, "_cli_supports_isolation", return_value=True),
-			patch.object(cc.subprocess, "run", return_value=done) as run,
-		):
-			out = cc.ClaudeCodeProvider().complete(
-				CompletionRequest(
-					messages=[{"role": "user", "content": "q"}],
-					model="sonnet",
-					max_tokens=10,
-					system=[{"text": "be brief"}],
-					output_schema={"type": "object"},
-				)
-			)
-		cmd = run.call_args.args[0]
-		for flag in (
-			"--tools",
-			"--strict-mcp-config",
-			"--safe-mode",
-			"--setting-sources",
-			"--disable-slash-commands",
-			"--no-session-persistence",
-		):
-			self.assertIn(flag, cmd)
-		self.assertNotIn("q", cmd, "the prompt goes on stdin, not the command line")
-		self.assertIn("be brief", run.call_args.kwargs["input"])
-		self.assertIn("JSON Schema", run.call_args.kwargs["input"])
-		self.assertEqual(run.call_args.kwargs["env"]["CLAUDE_CODE_SAFE_MODE"], "1")
-		self.assertEqual(out.content, '{"a": 1}')
-
-	def test_claude_cli_is_found_on_the_path_or_in_the_bundled_package(self):
-		import os
-		import tempfile
-		from types import SimpleNamespace as NS
-
-		from ai_interface.providers import claude_code_provider as cc
-
-		with patch.dict(os.environ, {"AI_INTERFACE_CLAUDE_BIN": ""}), patch.object(cc.shutil, "which", return_value="/usr/local/bin/claude"):
-			self.assertEqual(cc.claude_bin(), "/usr/local/bin/claude")  # one a person installed wins
-		with tempfile.TemporaryDirectory() as pkg:
-			os.makedirs(os.path.join(pkg, "_bundled"))
-			bundled = os.path.join(pkg, "_bundled", "claude")
-			with open(bundled, "w") as f:
-				f.write("#!/bin/sh\n")
-			os.chmod(bundled, 0o644)  # an unpacker that dropped the executable bit
-			spec = NS(origin=os.path.join(pkg, "__init__.py"))
-			with (
-				patch.dict(os.environ, {"AI_INTERFACE_CLAUDE_BIN": ""}),
-				patch.object(cc.shutil, "which", return_value=None),
-				patch("importlib.util.find_spec", return_value=spec),
-			):
-				self.assertEqual(cc.claude_bin(), bundled)  # Frappe Cloud: the copy claude-agent-sdk ships
-				self.assertTrue(os.access(bundled, os.X_OK))
-		with (
-			patch.dict(os.environ, {"AI_INTERFACE_CLAUDE_BIN": ""}),
-			patch.object(cc.shutil, "which", return_value=None),
-			patch("importlib.util.find_spec", return_value=None),
-		):
-			self.assertIsNone(cc.claude_bin())
-			with self.assertRaises(ProviderHTTPError):
-				cc._claude()
-
-	def test_claude_cli_signs_in_with_the_saved_subscription_token(self):
-		from ai_interface.providers import claude_code_provider as cc
-
-		done = SimpleNamespace(returncode=0, stdout=json.dumps({"result": "ok", "usage": {}}), stderr="")
-		with (
-			patch.object(cc, "claude_bin", return_value="/x/claude"),
-			patch.object(cc, "_cli_supports_isolation", return_value=True),
-			patch.object(cc.subprocess, "run", return_value=done) as run,
-		):
-			cc.ClaudeCodeProvider().chat([{"role": "user", "content": "q"}], "sonnet", 10, credential="sk-ant-oat01-x")
-			self.assertEqual(run.call_args.args[0][0], "/x/claude")
-			self.assertEqual(run.call_args.kwargs["env"]["CLAUDE_CODE_OAUTH_TOKEN"], "sk-ant-oat01-x")
-			import os
-
-			with patch.dict(os.environ, {}, clear=False):
-				os.environ.pop("CLAUDE_CODE_OAUTH_TOKEN", None)
-				cc.ClaudeCodeProvider().chat([{"role": "user", "content": "q"}], "sonnet", 10)
-				self.assertNotIn("CLAUDE_CODE_OAUTH_TOKEN", run.call_args.kwargs["env"])  # no token: the CLI's own login
-
-	def test_claude_cli_refuses_to_run_unisolated(self):
-		from ai_interface.providers import claude_code_provider as cc
-
-		with (
-			patch.object(cc, "_cli_supports_isolation", return_value=False),
-			patch.object(cc.subprocess, "run") as run,
-		):
-			with self.assertRaises(ProviderHTTPError):
-				cc.ClaudeCodeProvider().complete(
-					CompletionRequest(
-						messages=[{"role": "user", "content": "q"}], model="sonnet", max_tokens=10
-					)
-				)
-		run.assert_not_called()

@@ -57,7 +57,7 @@ import traceback
 import frappe
 from frappe import _
 
-from ai_interface.providers.litellm_provider import LiteLLMProvider
+from ai_interface import providers
 from ai_interface.providers.base import CompletionRequest, ProviderRefusal
 from ai_interface.services import ai_client, budget, flow_models, privacy, router
 
@@ -245,7 +245,7 @@ def run(
 		data=data,
 		stop_reason=response.stop_reason,
 		provider=pinned["provider"],
-		model=response.model or pinned["model"],
+		model=pinned["model"],  # the Flow Model
 		log=state.parent,
 		logs=state.logs,
 		tool_calls=tool_log,
@@ -316,8 +316,6 @@ def _turn(step, request, state):
 			}
 		)
 		frappe.db.commit()
-		if error_type != "Refused":
-			ai_client._record_failure(step["provider"], e, error_type)
 		exc_class = AIRefused if error_type == "Refused" else AIRequestFailed
 		failure = exc_class(f"[{step['provider']} / {step['model']}] {error_type}: {e!s}")
 		failure.error_type = error_type
@@ -344,7 +342,7 @@ def _turn(step, request, state):
 	log.db_set(
 		{
 			"status": "Completed",
-			"model": response.model or step["model"],
+			"model": step["model"],  # the Flow Model, as the dashboard groups calls
 			"attempts": 1,
 			"output_text": privacy.for_storage(
 				response.content or json.dumps([c.__dict__ for c in response.tool_calls], default=str),
@@ -531,7 +529,7 @@ def _parse_json(text: str, schema: dict):
 
 def _adapter_for(provider_name: str):
 	"""Every Flow Model is served by the one LiteLLM adapter, whatever its vendor."""
-	return LiteLLMProvider()
+	return providers.adapter()
 
 
 # ---------------------------------------------------------------- in the background

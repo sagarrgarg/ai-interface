@@ -35,16 +35,14 @@ class TestFlowModels(IntegrationTestCase):
 		target.record_health(ok=True)  # a no-op: a model's health is Flow's concern
 
 	def test_capabilities_come_from_litellms_catalog_and_unknown_is_allowed(self):
-		with patch("litellm.supports_vision", return_value=True), \
-			 patch("litellm.supports_function_calling", return_value=False), \
-			 patch("litellm.get_model_info", return_value={"max_input_tokens": 1000}):  # fmt: skip
+		info = {"supports_vision": True, "supports_function_calling": False, "max_input_tokens": 1000}
+		with patch("litellm.get_model_info", return_value=info):
 			target = flow_models.target(flow_model())
 			self.assertTrue(flow_models.capable(target, {"vision": True, "tools": False, "min_context": 10}))
 			self.assertFalse(flow_models.capable(target, {"vision": False, "tools": True, "min_context": 0}))
 			self.assertFalse(flow_models.capable(target, {"vision": False, "tools": False, "min_context": 5000}))
-		with patch("litellm.supports_vision", side_effect=Exception("unknown model")), \
-			 patch("litellm.get_model_info", side_effect=Exception("unknown model")):  # fmt: skip
-			self.assertTrue(flow_models.capable(flow_models.target(flow_model()), {"vision": True, "tools": False, "min_context": 99}))
+		with patch("litellm.get_model_info", side_effect=Exception("unknown model")):
+			self.assertTrue(flow_models.capable(flow_models.target(flow_model()), {"vision": True, "tools": True, "min_context": 99}))
 
 	def test_a_missing_or_disabled_model_is_refused(self):
 		self.assertRaises(flow_models.RoutingError, flow_models.target, "No Such Model")

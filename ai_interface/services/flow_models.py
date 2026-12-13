@@ -56,26 +56,21 @@ def target(model: str) -> Target:
 
 
 def capable(model: Target, req: dict) -> bool:
-	"""Whether the model can serve a call needing `req` ({vision, tools, min_context}); unknown to LiteLLM: yes."""
+	"""Whether the model can serve a call needing `req` ({vision, tools, min_context}), by LiteLLM's model catalog; a
+	model the catalog does not know can serve anything (the configuration is trusted)."""
 	import litellm
 
-	def known(check, default=True):
-		try:
-			return bool(check(model.model_id))
-		except Exception:
-			return default
-
-	if req.get("vision") and not known(litellm.supports_vision):
+	try:
+		info = litellm.get_model_info(model.model_id) or {}
+	except Exception:
+		return True
+	if req.get("vision") and info.get("supports_vision") is False:
 		return False
-	if req.get("tools") and not known(litellm.supports_function_calling):
+	if req.get("tools") and info.get("supports_function_calling") is False:
 		return False
-	if req.get("min_context"):
-		try:
-			window = (litellm.get_model_info(model.model_id) or {}).get("max_input_tokens")
-		except Exception:
-			window = None
-		if window and window < req["min_context"]:
-			return False
+	window = info.get("max_input_tokens")
+	if req.get("min_context") and window and window < req["min_context"]:
+		return False
 	return True
 
 

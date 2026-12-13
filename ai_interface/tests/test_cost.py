@@ -8,19 +8,12 @@ two-currency model exists to prevent.
 import frappe
 from frappe.tests.utils import FrappeTestCase
 
-from ai_interface.providers.base import ProviderHTTPError
+from ai_interface.providers.base import ProviderHTTPError, ProviderResponse
 from ai_interface.services.ai_client import (
 	_base_currency,
-	_calculate_cost,
 	_classify_error,
+	_cost,
 	_exchange_rate,
-)
-from ai_interface.tests.utils import (
-	PROVIDER_A,
-	TYPE_OPENAI,
-	cleanup,
-	make_provider,
-	make_provider_type,
 )
 
 
@@ -49,39 +42,17 @@ class TestExchangeRate(FrappeTestCase):
 
 
 class TestCostCalculation(FrappeTestCase):
-	@classmethod
-	def setUpClass(cls):
-		super().setUpClass()
-		cleanup()
-		make_provider_type(TYPE_OPENAI)
-		cls.provider = make_provider(PROVIDER_A, TYPE_OPENAI, models=[
-			{"model_id": "priced", "cost_in": 0.000003, "cost_out": 0.000015},
-			{"model_id": "unpriced", "cost_in": 0, "cost_out": 0},
-		])
-		frappe.db.commit()
+	"""Cost is what LiteLLM prices the call at, in USD (providers/litellm_provider.py puts it on the response)."""
 
-	@classmethod
-	def tearDownClass(cls):
-		cleanup()
-		super().tearDownClass()
+	def response(self, cost):
+		return ProviderResponse(content="x", input_tokens=1000, output_tokens=500, model="m", raw_response={"cost_usd": cost})
 
-	def test_cost_is_tokens_times_rates(self):
-		cost = _calculate_cost(self.provider, "priced", 1000, 500)
-		self.assertAlmostEqual(cost, 1000 * 0.000003 + 500 * 0.000015, places=9)
+	def test_cost_is_litellms_price(self):
+		self.assertAlmostEqual(_cost(self.response(0.0105)), 0.0105, places=9)
 
-	def test_unpriced_model_costs_zero(self):
-		self.assertEqual(_calculate_cost(self.provider, "unpriced", 1000, 500), 0)
-
-	def test_unknown_model_costs_zero_rather_than_raising(self):
-		# A model can vanish from the catalog while its logs remain; costing must
-		# degrade, not explode.
-		self.assertEqual(_calculate_cost(self.provider, "never-heard-of-it", 10, 10), 0.0)
-
-	def test_pricing_source_marks_hand_entered_rates_manual(self):
-		self.provider.reload()
-		by_id = {m.model_id: m for m in self.provider.models}
-		self.assertEqual(by_id["priced"].pricing_source, "Manual")
-		self.assertEqual(by_id["unpriced"].pricing_source, "Unpriced")
+	def test_a_model_litellm_cannot_price_costs_zero_rather_than_raising(self):
+		self.assertEqual(_cost(self.response(None)), 0.0)
+		self.assertEqual(_cost(ProviderResponse(content="x", input_tokens=1, output_tokens=1, model="m")), 0.0)
 
 
 class TestErrorClassification(FrappeTestCase):

@@ -1,4 +1,4 @@
-"""The worker: fallback, health and what lands in the log.
+"""The worker: fallback and what lands in the log (each chain entry a Frappe Flow Model, cost LiteLLM's in USD).
 
 No provider is ever really called — `_attempt_call` is stubbed, so these tests
 run offline and cost nothing.
@@ -21,8 +21,8 @@ from ai_interface.tests.utils import (
 
 APP = f"{PREFIX}exec"
 CHAIN = [
-	{"provider": PROVIDER_B, "model": "t-inr"},
-	{"provider": PROVIDER_A, "model": "t-usd"},
+	{"provider": "openai", "model": PROVIDER_B},
+	{"provider": "openai", "model": PROVIDER_A},
 ]
 
 
@@ -35,7 +35,7 @@ def stub(fail_status=None, fail_for=None, content="answered"):
 		if fail_for is None and fail_status is not None:
 			raise ProviderHTTPError("everything is down", fail_status, "detail")
 		return ProviderResponse(
-			content=content, input_tokens=100, output_tokens=20, model=model, raw_response={}
+			content=content, input_tokens=100, output_tokens=20, model=model, raw_response={"cost_usd": 0.0012}
 		)
 
 	return _attempt
@@ -47,12 +47,8 @@ class TestExecution(FrappeTestCase):
 		super().setUpClass()
 		cleanup()
 		make_provider_type(TYPE_OPENAI)
-		make_provider(PROVIDER_A, TYPE_OPENAI, currency="USD", models=[
-			{"model_id": "t-usd", "cost_in": 0.000003, "cost_out": 0.000015},
-		])
-		make_provider(PROVIDER_B, TYPE_OPENAI, currency="INR", exchange_rate=0.012, models=[
-			{"model_id": "t-inr", "cost_in": 0.00003, "cost_out": 0.00007},
-		])
+		make_provider(PROVIDER_A, TYPE_OPENAI, models=[{"model_id": "t-usd"}])
+		make_provider(PROVIDER_B, TYPE_OPENAI, models=[{"model_id": "t-inr"}])
 		frappe.db.commit()
 		cls._real_attempt = ai_client._attempt_call
 
@@ -69,8 +65,8 @@ class TestExecution(FrappeTestCase):
 		log = frappe.new_doc("AI Call Log")
 		log.update({
 			"status": "Queued", "function_type": "Generation", "calling_app": APP,
-			"provider": PROVIDER_B, "model": "t-inr", "input_text": "hello",
-			"user": "Administrator", "currency": "INR", "base_currency": "USD",
+			"provider": "openai", "model": PROVIDER_B, "input_text": "hello",
+			"user": "Administrator", "currency": "USD", "base_currency": "USD",
 		})
 		log.insert(ignore_permissions=True)
 		frappe.db.commit()
@@ -89,12 +85,9 @@ class TestExecution(FrappeTestCase):
 		ai_client._attempt_call = stub()
 		log = self.run_call(chain=[CHAIN[0]])
 		self.assertEqual(log.status, "Completed")
-		self.assertEqual(log.currency, "INR")
-		self.assertEqual(log.exchange_rate, 0.012)
-		# base_cost is a Currency field at precision 6, so the stored value is the
-		# rounded product — asserting beyond that precision tests the database,
-		# not the conversion.
-		self.assertAlmostEqual(log.base_cost, log.cost * 0.012, places=6)
+		self.assertEqual((log.currency, log.exchange_rate), ("USD", 1.0))  # LiteLLM prices in USD
+		self.assertAlmostEqual(log.cost, 0.0012, places=6)
+		self.assertAlmostEqual(log.base_cost, log.cost, places=6)
 		self.assertEqual(log.attempts, 1)
 
 	def test_output_is_stored(self):
@@ -107,7 +100,7 @@ class TestExecution(FrappeTestCase):
 		ai_client._attempt_call = stub(429, fail_for=PROVIDER_B)
 		log = self.run_call()
 		self.assertEqual(log.status, "Completed")
-		self.assertEqual(log.provider, PROVIDER_A)
+		self.assertEqual(log.model, PROVIDER_A)
 		self.assertEqual(log.attempts, 2)
 
 	def test_first_failure_is_kept_for_diagnosis_even_on_success(self):
@@ -139,32 +132,3 @@ class TestExecution(FrappeTestCase):
 		self.assertIn(PROVIDER_A, log.error_message)
 		self.assertIn(PROVIDER_B, log.error_message)
 
-	# ---------------------------------------------------------------- health
-
-	def test_success_marks_the_provider_healthy(self):
-		frappe.db.set_value("AI Provider", PROVIDER_B, "consecutive_failures", 5)
-		ai_client._attempt_call = stub()
-		self.run_call(chain=[CHAIN[0]])
-		doc = frappe.get_doc("AI Provider", PROVIDER_B)
-		self.assertEqual(doc.health_status, "Healthy")
-		self.assertEqual(doc.consecutive_failures, 0)
-		self.assertTrue(doc.last_success)
-
-	def test_failures_accumulate_and_cross_into_down(self):
-		threshold = frappe.db.get_single_value("AI Settings", "failure_threshold") or 3
-		frappe.db.set_value("AI Provider", PROVIDER_B, "consecutive_failures", 0)
-		frappe.db.set_value("AI Provider", PROVIDER_B, "health_status", "Unknown")
-		ai_client._attempt_call = stub(401, fail_for=PROVIDER_B)
-
-		for i in range(1, threshold + 1):
-			self.run_call(chain=[CHAIN[0]])
-			doc = frappe.get_doc("AI Provider", PROVIDER_B)
-			expected = "Down" if i >= threshold else "Degraded"
-			self.assertEqual(doc.health_status, expected, f"after {i} failures")
-			self.assertEqual(doc.consecutive_failures, i)
-
-	def test_failure_records_the_error_on_the_provider(self):
-		frappe.db.set_value("AI Provider", PROVIDER_B, "consecutive_failures", 0)
-		ai_client._attempt_call = stub(401, fail_for=PROVIDER_B)
-		self.run_call(chain=[CHAIN[0]])
-		self.assertIn("Auth", frappe.db.get_value("AI Provider", PROVIDER_B, "last_error"))
