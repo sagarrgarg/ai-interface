@@ -13,13 +13,19 @@ each entry is a **Flow Model** (`{"provider": <vendor>, "model": <Flow Model nam
 
 ## Steps (commit after each, tests green)
 
-- [ ] 1. `providers/litellm_provider.py` (chat, vision, complete: system blocks, JSON schema, tools, cache hints) +
+- [x] 1. (8be21ad) `providers/litellm_provider.py` (chat, vision, complete: system blocks, JSON schema, tools, cache hints) +
       `services/flow_models.py` (target(model) → credentials, vendor, capabilities, cost) with tests (litellm mocked).
-- [ ] 2. Router on Flow Models: AI Settings `default_model` / `vision_model` / `small_model` (Link Flow Model); AI
+- [x] 2. (61e531d) Router on Flow Models: AI Settings `default_model` / `vision_model` / `small_model` (Link Flow Model); AI
       Routing Rule `model` → Link Flow Model (provider field removed); AI Prompt Template `model_override` → Link Flow
       Model (provider_override removed). Tests: test_router rewritten on Flow Models.
-- [ ] 3. ai_client / chat / vision / generator / query_engine / evals / batch (batch = queued one-shots) on the new
-      chain; AI Call Log / AI Batch `provider` → Data. Health: drop provider health (Flow's concern).
+- [ ] 3. CODE DONE (WIP commit): ai_client (Flow Model target per chain entry, LiteLLMProvider, _cost from LiteLLM,
+      test_model + alias test_provider, provider health + its hourly hook removed), chat (_turn on target, one adapter;
+      vendor server tools unsupported → clear refusal), batch (queued one-shots in a long-queue job `batch.run`, same
+      public API), query_engine (denies Flow Provider / Flow Model), dashboard (health from the call log per model;
+      billed currencies from the log), install.py (roles only). LEFT: tests/utils.py (Flow Model fixture + scripted
+      LiteLLM replacing make_provider / make_provider_type / ScriptedAdapter), rewrite test_execution, test_chat,
+      test_batch, test_install, test_evals, test_cost, test_limits, test_budget, test_privacy, test_scope_budget; delete
+      test_catalog, test_health_check, test_conversation, test_assistant (features removed in step 6).
 - [ ] 4. Budgets on Flow Runs (`doc_events` "Flow Run": before_insert refuse over cap; on_update record cost);
       privacy opt-in purge of Flow Session Message text.
 - [ ] 5. `ai_tools` hook → Flow tools adapter (`flow_tools` entries generated for each app tool).

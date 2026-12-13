@@ -44,8 +44,8 @@ ALWAYS_DENIED = {
 	"Social Login Key",
 	"Webhook",
 	"Server Script",
-	"AI Provider",
-	"AI Provider Type",
+	"Flow Provider",  # Frappe Flow's providers and models hold the AI keys
+	"Flow Model",
 }
 
 FIELD_TYPES_WORTH_SHOWING = (

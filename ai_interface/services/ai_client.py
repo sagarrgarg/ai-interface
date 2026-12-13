@@ -6,9 +6,9 @@ import frappe
 from frappe import _
 from frappe.utils import flt
 
-from ai_interface.providers import get_provider
 from ai_interface.providers.base import ProviderResponse
-from ai_interface.services import budget, privacy, router
+from ai_interface.providers.litellm_provider import LiteLLMProvider
+from ai_interface.services import budget, flow_models, privacy, router
 
 
 def call_ai(
@@ -76,7 +76,7 @@ def call_ai(
 	)
 	resolved_provider = chain[0]["provider"]
 	resolved_model = chain[0]["model"]
-	provider_doc = frappe.get_cached_doc("AI Provider", resolved_provider)
+	first = flow_models.target(resolved_model)
 
 	log = _create_call_log(
 		settings,
@@ -94,7 +94,7 @@ def call_ai(
 		module=module,
 		action=action,
 		budget_scope=budget_scope,
-		currency=provider_doc.currency or "USD",
+		currency=first.currency,
 		base_currency=_base_currency(settings),
 	)
 
@@ -103,7 +103,7 @@ def call_ai(
 			log_name=log.name,
 			rendered_prompt=rendered_prompt,
 			images=images,
-			provider_doc_name=provider_doc.name,
+			provider_doc_name=resolved_provider,
 			model=resolved_model,
 			max_tokens=max_tokens or settings.max_output_tokens or 4096,
 			temperature=temperature,
@@ -120,7 +120,7 @@ def call_ai(
 		log_name=log.name,
 		rendered_prompt=rendered_prompt,
 		images=images,
-		provider_doc_name=provider_doc.name,
+		provider_doc_name=resolved_provider,
 		model=resolved_model,
 		max_tokens=max_tokens or settings.max_output_tokens or 4096,
 		temperature=temperature,
@@ -159,7 +159,7 @@ def _execute_ai_call(
 	for index, step in enumerate(attempts):
 		start_time = time.time()
 		try:
-			provider_doc = frappe.get_doc("AI Provider", step["provider"])
+			provider_doc = flow_models.target(step["model"])
 			response = _attempt_call(
 				provider_doc=provider_doc,
 				rendered_prompt=rendered_prompt,
@@ -188,18 +188,16 @@ def _execute_ai_call(
 					}
 				)
 				frappe.db.commit()
-				_record_failure(step["provider"], e, error_type)
 				frappe.publish_realtime(
 					"ai_call_failed",
 					{"log": log_name, "status": "Failed", "error": str(e)},
 					user=log.user,
 				)
 				return
-			_record_failure(step["provider"], e, error_type)
 			continue
 
 		latency_ms = int((time.time() - start_time) * 1000)
-		cost = _calculate_cost(provider_doc, step["model"], response.input_tokens, response.output_tokens)
+		cost = _cost(response)
 		retain_payloads = bool(frappe.db.get_single_value("AI Settings", "enable_logging"))
 
 		base_currency = log.base_currency or _base_currency()
@@ -251,20 +249,14 @@ def _attempt_call(
 	temperature: float,
 	timeout: int,
 ) -> ProviderResponse:
-	"""One provider call. Raises on failure so the caller can decide to retry."""
+	"""One call on a Flow Model (`provider_doc`: flow_models.target). Raises on failure so the caller can decide to
+	retry. `model` is the Flow Model's name; the call goes out on its LiteLLM route."""
 	credential, auth_type = provider_doc.get_credential()
-	provider_instance = get_provider(provider_doc.provider_type)
+	provider_instance = LiteLLMProvider()
+	model = provider_doc.model_id
 	messages = [{"role": "user", "content": rendered_prompt}]
 
 	if images:
-		if hasattr(provider_instance, "vision_from_paths"):
-			return provider_instance.vision_from_paths(
-				messages=messages,
-				file_paths=_resolve_file_paths(images),
-				model=model,
-				max_tokens=max_tokens,
-				timeout=timeout,
-			)
 		return provider_instance.vision(
 			messages=messages,
 			images=_load_images(images),
@@ -458,57 +450,26 @@ def _resolve_file_paths(file_urls: list[str]) -> list[str]:
 	return [_safe_resolve_path(url) for url in file_urls]
 
 
-def _calculate_cost(
-	provider_doc,
-	model: str,
-	input_tokens: int,
-	output_tokens: int,
-) -> float:
-	"""Calculate cost from provider model rates."""
-	for m in provider_doc.models:
-		if m.model_id == model:
-			return input_tokens * (m.cost_per_input_token or 0) + output_tokens * (
-				m.cost_per_output_token or 0
-			)
-	return 0.0
+def _cost(response: ProviderResponse) -> float:
+	"""What the vendor billed, in USD, as LiteLLM prices it; 0 when LiteLLM has no price for the model."""
+	return flt((response.raw_response or {}).get("cost_usd"))
 
 
-def _record_failure(provider_name: str, exc: Exception, error_type: str):
-	"""Health bookkeeping must never be the reason a call is lost."""
-	try:
-		frappe.get_doc("AI Provider", provider_name).record_health(
-			ok=False, error=str(exc), error_type=error_type
-		)
-	except Exception:
-		frappe.log_error(title="AI Interface: health update failed", message=provider_name)
+def test_model(model: str | None = None, action: str = "connection_test") -> dict:
+	"""One minimal live call on a Flow Model (the default model when none is named), to prove its key works.
 
-
-def test_provider(provider_name: str, action: str = "connection_test") -> dict:
-	"""One minimal live call against a provider, for the Test Connection button.
-
-	Deliberately minimal — a one-word question — because this runs against a
-	real billed account and its job is to answer one thing: does this credential
-	actually work for chat?
-
-	Logged like any other call. It spends real money, and spend the dashboard
-	cannot see is spend nobody can account for.
+	Deliberately minimal — a one-word question — because it runs against a real billed account. Logged like any other
+	call: spend the dashboard cannot see is spend nobody can account for.
 	"""
-	provider_doc = frappe.get_doc("AI Provider", provider_name)
 	settings = frappe.get_single("AI Settings")
-
-	# Cheapest enabled model, not merely the first: this runs against a real
-	# billed account and proving the credential works does not need a big model.
-	candidates = sorted(
-		(m for m in provider_doc.models if m.enabled and m.model_id),
-		key=lambda m: (flt(m.priority), flt(m.cost_per_input_token) + flt(m.cost_per_output_token)),
-	)
-	model = candidates[0].model_id if candidates else None
-	if not model:
-		return {
-			"ok": False,
-			"error_type": "Config Error",
-			"error": _("No enabled model on this provider. Fetch or add one first."),
-		}
+	name = model or settings.get("default_model")
+	if not name:
+		return {"ok": False, "error_type": "Config Error",
+				"error": _("No model: set a Default Model (a Flow Model) in AI Settings.")}  # fmt: skip
+	try:
+		target = flow_models.target(name)
+	except flow_models.RoutingError as e:
+		return {"ok": False, "error_type": "Config Error", "error": str(e)}
 
 	base_currency = _base_currency(settings)
 	log = _create_call_log(
@@ -516,64 +477,38 @@ def test_provider(provider_name: str, action: str = "connection_test") -> dict:
 		status="Running",
 		function_type="Generation",
 		calling_app="ai_interface",
-		provider=provider_name,
-		model=model,
+		provider=target.vendor,
+		model=target.name,
 		input_text="Reply with the single word OK.",
 		user=frappe.session.user,
 		is_sync=1,
 		action=action,
 		module="Ai Interface",
-		currency=provider_doc.currency or base_currency,
+		currency=target.currency,
 		base_currency=base_currency,
 	)
-
 	start = time.time()
 	try:
-		response = _attempt_call(
-			provider_doc=provider_doc,
-			rendered_prompt="Reply with the single word OK.",
-			images=None,
-			model=model,
-			# A ceiling, not a charge: billing is per token generated, so a
-			# generous cap costs nothing on a model that answers in one word,
-			# and is the difference between working and not on a reasoning
-			# model that thinks before it replies.
-			max_tokens=2048,
-			temperature=0,
-			timeout=min(settings.api_call_timeout or 120, 60),
-		)
+		# max_tokens is a ceiling, not a charge: generous enough for a reasoning model that thinks before it replies.
+		response = _attempt_call(provider_doc=target, rendered_prompt="Reply with the single word OK.", images=None,
+								 model=target.name, max_tokens=2048, temperature=0,
+								 timeout=min(settings.api_call_timeout or 120, 60))  # fmt: skip
 	except Exception as e:
 		error_type = _classify_error(e)
-		log.db_set({
-			"status": "Failed",
-			"error_type": error_type,
-			"error_message": str(e)[:2000],
-			"latency_ms": int((time.time() - start) * 1000),
-		})
+		log.db_set({"status": "Failed", "error_type": error_type, "error_message": str(e)[:2000],
+					"latency_ms": int((time.time() - start) * 1000)})  # fmt: skip
 		frappe.db.commit()
-		provider_doc.record_health(ok=False, error=str(e), error_type=error_type)
-		return {"ok": False, "error_type": error_type, "error": str(e)[:500], "model": model}
+		return {"ok": False, "error_type": error_type, "error": str(e)[:500], "model": target.name}
 
 	latency_ms = int((time.time() - start) * 1000)
-	cost = _calculate_cost(provider_doc, model, response.input_tokens, response.output_tokens)
-	rate = _exchange_rate(provider_doc, base_currency)
-
-	log.db_set({
-		"status": "Completed",
-		"model": response.model or model,
-		"input_tokens": response.input_tokens,
-		"output_tokens": response.output_tokens,
-		"cost": cost,
-		"exchange_rate": rate,
-		"base_cost": cost * rate,
-		"latency_ms": latency_ms,
-	})
+	cost = _cost(response)
+	rate = _exchange_rate(target, base_currency)
+	log.db_set({"status": "Completed", "input_tokens": response.input_tokens, "output_tokens": response.output_tokens,
+				"cost": cost, "exchange_rate": rate, "base_cost": cost * rate, "latency_ms": latency_ms})  # fmt: skip
 	frappe.db.commit()
-
-	provider_doc.record_health(ok=True)
 	return {
 		"ok": True,
-		"model": response.model or model,
+		"model": target.name,
 		"latency_ms": latency_ms,
 		"tokens": (response.input_tokens or 0) + (response.output_tokens or 0),
 		"reply": (response.content or "").strip()[:120],
@@ -581,28 +516,5 @@ def test_provider(provider_name: str, action: str = "connection_test") -> dict:
 	}
 
 
-def check_provider_health():
-	"""Scheduled: ping providers that traffic has not already proven alive.
-
-	Opt-in, because every ping is a billed call. Without it a provider that
-	dies overnight still reads Healthy until someone hits it — the counters
-	only move when a real call runs.
-	"""
-	settings = frappe.get_single("AI Settings")
-	if not settings.get("enable_health_checks"):
-		return
-
-	idle_minutes = int(settings.get("health_check_idle_minutes") or 60)
-	cutoff = frappe.utils.add_to_date(frappe.utils.now_datetime(), minutes=-idle_minutes)
-
-	for name in frappe.get_all("AI Provider", filters={"enabled": 1}, pluck="name"):
-		last_success = frappe.db.get_value("AI Provider", name, "last_success")
-		# Real traffic is better evidence than a synthetic ping, and free.
-		if last_success and frappe.utils.get_datetime(last_success) > cutoff:
-			continue
-		try:
-			test_provider(name, action="health_check")
-		except Exception:
-			frappe.log_error(
-				title="AI Interface: scheduled health check failed", message=name
-			)
+# Callers written before Flow named it after the provider record it tested.
+test_provider = test_model

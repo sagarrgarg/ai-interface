@@ -643,7 +643,7 @@ def get_insights(filters=None):
 			"title": f"{unconverted} calls are missing from every cost total",
 			"detail": "These calls billed a real amount but no exchange rate into "
 			          f"{ctx['base_currency']} was available, so their spend is excluded from the "
-			          "figures above. Set the rate on the AI Provider, or add a Currency Exchange record.",
+			          "figures above. Add a Currency Exchange record (USD into the base currency).",
 		})
 
 	if not out:
@@ -657,24 +657,36 @@ def get_insights(filters=None):
 
 @frappe.whitelist()
 def get_provider_health():
-	"""Which providers are answering, and which are not.
+	"""Which models are answering, and which are not, from the last day's calls (Frappe Flow owns the models).
 
-	When calls start failing, the first question is always *which provider*.
-	Answering it from the log means reading tracebacks; this reads the counters
-	the worker already maintains.
+	When calls start failing, the first question is always *which model*. Read from the call log: calls, failures,
+	the last success and failure, the last error; Down when every call of the day failed, Degraded when some did.
 	"""
 	_check_access()
-	rows = frappe.get_all(
-		"AI Provider",
-		fields=[
-			"name", "provider_type", "enabled", "currency", "health_status",
-			"last_success", "last_failure", "consecutive_failures", "last_error",
-		],
-		order_by="enabled desc, name asc",
+	since = frappe.utils.add_to_date(frappe.utils.now_datetime(), days=-1)
+	rows = frappe.db.sql(
+		"""
+		SELECT log.provider AS provider_type, log.model AS name, COUNT(*) AS calls,
+			SUM(log.status = 'Failed') AS failures,
+			MAX(CASE WHEN log.status = 'Completed' THEN log.creation END) AS last_success,
+			MAX(CASE WHEN log.status = 'Failed' THEN log.creation END) AS last_failure
+		FROM `tabAI Call Log` log
+		WHERE log.creation >= %(since)s AND IFNULL(log.model, '') != ''
+		GROUP BY log.provider, log.model
+		ORDER BY log.model
+		""",
+		{"since": since},
+		as_dict=True,
 	)
 	for r in rows:
-		r["models"] = frappe.db.count("AI Provider Model", {"parent": r["name"], "enabled": 1})
-		r["status"] = r.get("health_status") or "Unknown"
+		r["enabled"] = int(bool(frappe.db.get_value("Flow Model", r["name"], "enabled")))
+		r["currency"] = "USD"
+		r["models"] = 1
+		r["last_error"] = frappe.db.get_value(
+			"AI Call Log", {"model": r["name"], "status": "Failed", "creation": [">=", since]}, "error_message",
+			order_by="creation desc",
+		)  # fmt: skip
+		r["status"] = "Down" if r["failures"] == r["calls"] else "Degraded" if r["failures"] else "Healthy"
 	return rows
 
 
@@ -709,7 +721,7 @@ def get_filter_options(filters=None):
 	# Currencies worth offering: the base, plus whatever providers actually bill in.
 	base = _base_currency()
 	billed = frappe.get_all(
-		"AI Provider", pluck="currency", filters={"currency": ["is", "set"]}, distinct=True
+		"AI Call Log", pluck="currency", filters={"currency": ["is", "set"]}, distinct=True
 	)
 	out["display_currency"] = sorted({base, *(c for c in billed if c)})
 	out["base_currency"] = base

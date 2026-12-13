@@ -57,9 +57,9 @@ import traceback
 import frappe
 from frappe import _
 
-from ai_interface.providers import get_provider
+from ai_interface.providers.litellm_provider import LiteLLMProvider
 from ai_interface.providers.base import CompletionRequest, ProviderRefusal
-from ai_interface.services import ai_client, budget, privacy, router
+from ai_interface.services import ai_client, budget, flow_models, privacy, router
 
 DEFAULT_MAX_STEPS = 6
 TOOL_RESULT_LIMIT = 20000  # characters of one tool result sent back to the model
@@ -273,9 +273,9 @@ def _first_turn(chain, request, state):
 def _turn(step, request, state):
 	"""One model call, logged. Raises AIRequestFailed (with .error_type) on failure."""
 	settings = state.settings
-	provider_doc = frappe.get_doc("AI Provider", step["provider"])
+	provider_doc = flow_models.target(step["model"])  # a Flow Model (services/flow_models.py)
 	adapter = _adapter_for(step["provider"])
-	request.model = step["model"]
+	request.model = provider_doc.model_id
 	base_currency = ai_client._base_currency(settings)
 	log = ai_client._create_call_log(
 		settings,
@@ -285,7 +285,7 @@ def _turn(step, request, state):
 		input_text=_transcript(request) if not state.parent else "",
 		user=state.user,
 		is_sync=1,
-		currency=provider_doc.currency or "USD",
+		currency=provider_doc.currency,
 		base_currency=base_currency,
 		parent_call=state.parent,
 		step=len(state.logs) + 1,
@@ -338,7 +338,7 @@ def _turn(step, request, state):
 		failure.error_type = error_type
 		raise failure
 
-	cost = _cost(provider_doc, step["model"], response, cache_ttl=request.cache_ttl)
+	cost = ai_client._cost(response)
 	rate = ai_client._exchange_rate(provider_doc, base_currency)
 	keep = bool(settings.enable_logging)
 	log.db_set(
@@ -376,25 +376,6 @@ def _turn(step, request, state):
 	u.cost += cost
 	u.base_cost += cost * rate
 	return response
-
-
-def _cost(provider_doc, model, response, cache_ttl: str = "5m") -> float:
-	"""Token cost, cache tokens included (they are billed apart from input tokens).
-
-	Without explicit cache rates on the model: reads at 10% of the input rate, writes at 125%
-	(5-minute lifetime) or 200% (1-hour lifetime), Anthropic's pricing."""
-	for m in provider_doc.models:
-		if m.model_id == model:
-			rate_in = m.cost_per_input_token or 0
-			read = m.get("cost_per_cache_read_token") or rate_in * 0.1
-			write = m.get("cost_per_cache_write_token") or rate_in * (2.0 if cache_ttl == "1h" else 1.25)
-			return (
-				response.input_tokens * rate_in
-				+ response.output_tokens * (m.cost_per_output_token or 0)
-				+ response.cache_read_tokens * read
-				+ response.cache_write_tokens * write
-			)
-	return 0.0
 
 
 # ---------------------------------------------------------------- tools
@@ -549,8 +530,8 @@ def _parse_json(text: str, schema: dict):
 
 
 def _adapter_for(provider_name: str):
-	doc = frappe.get_cached_doc("AI Provider", provider_name)
-	return get_provider(doc.provider_type)
+	"""Every Flow Model is served by the one LiteLLM adapter, whatever its vendor."""
+	return LiteLLMProvider()
 
 
 # ---------------------------------------------------------------- in the background
