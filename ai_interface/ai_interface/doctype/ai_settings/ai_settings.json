@@ -34,6 +34,7 @@
     "scope_budgets",
     "section_privacy",
     "payload_retention_days",
+    "purge_flow_messages",
     "column_break_privacy",
     "redact_contacts",
     "app_policies",
@@ -236,6 +237,14 @@
       "description": "Prompt and answer text older than this is emptied every night; the call row, tokens and cost stay. 0 = keep."
     },
     {
+      "default": "0",
+      "depends_on": "payload_retention_days",
+      "fieldname": "purge_flow_messages",
+      "fieldtype": "Check",
+      "label": "Also Empty Frappe Flow Messages",
+      "description": "Past the same number of days, empty the text of Frappe Flow chat messages too (the desk assistant and apps' agents). Their runs and costs stay; old chats show blank messages."
+    },
+    {
       "fieldname": "column_break_privacy",
       "fieldtype": "Column Break",
       "label": ""
@@ -303,7 +312,7 @@
   "index_web_pages_for_search": 0,
   "issingle": 1,
   "links": [],
-  "modified": "2026-12-14 12:00:00.000000",
+  "modified": "2026-12-14 14:00:00.000000",
   "modified_by": "Administrator",
   "module": "Ai Interface",
   "name": "AI Settings",

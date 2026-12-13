@@ -85,6 +85,8 @@ def purge_payloads() -> int:
 		cleared += _clear(
 			cint(settings.payload_retention_days), exclude, {"apps": tuple(apps)} if apps else {}
 		)
+	if cint(settings.get("purge_flow_messages")) and cint(settings.get("payload_retention_days")):
+		cleared += _clear_flow_messages(cint(settings.payload_retention_days))
 	frappe.db.commit()
 	return cleared
 
@@ -100,3 +102,15 @@ def _clear(days: int, condition: str, params: dict) -> int:
 		{"cutoff": cutoff, **params},
 	)
 	return frappe.db.sql("SELECT ROW_COUNT()")[0][0] or 0
+
+
+def _clear_flow_messages(days: int) -> int:
+	"""Frappe Flow's chat text older than `days`, emptied (opt-in: AI Settings purge_flow_messages)."""
+	if not frappe.db.table_exists("Flow Session Message"):
+		return 0
+	cutoff = add_days(now_datetime(), -days)
+	frappe.db.sql(
+		"UPDATE `tabFlow Session Message` SET content = '', tool_calls = NULL WHERE creation < %s AND IFNULL(content, '') != ''",
+		cutoff,
+	)
+	return frappe.db.sql("SELECT ROW_COUNT()")[0][0]

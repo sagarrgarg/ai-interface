@@ -19,6 +19,14 @@ default_log_clearing_doctypes = {
 
 # The desk assistant and its conversations are Frappe Flow's (its launcher, sessions and agents) since 2026-12-14.
 
+# Frappe Flow's runs are capped and costed like every other AI call (services/flow_spend.py).
+doc_events = {
+	"Flow Run": {
+		"before_insert": "ai_interface.services.flow_spend.before_run",
+		"on_update": "ai_interface.services.flow_spend.record",
+	},
+}
+
 # Apps declare the callables their eval sets may run (services/evals.py):
 # ai_eval_targets = ["myapp.evals.classify_reply", "myapp.evals.*"]
 
