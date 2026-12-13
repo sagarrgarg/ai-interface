@@ -1,17 +1,13 @@
-"""Adapter for any vendor speaking the OpenAI chat-completions wire format.
-
-Covers OpenAI, Sarvam, Groq, Together, Mistral, DeepSeek, OpenRouter, Ollama and
-vLLM without a line of vendor-specific code — everything that differs (base URL,
-paths, auth header, rejected parameters) comes from the AI Provider Type record.
-
-Built on `requests`, already a Frappe dependency, so onboarding a vendor never
-means installing an SDK.
+"""The one adapter for every model (2026-12-14, AI Interface on Frappe Flow): requests go out through LiteLLM, which
+Frappe v16.65 ships with Flow, in the OpenAI chat-completions format, with the key and base of the Flow Model the router
+chose (services/flow_models.py). LiteLLM speaks each vendor's own protocol underneath (OpenAI, Anthropic, Gemini,
+OpenRouter, Groq, Mistral, DeepSeek, Ollama…), so there is no vendor code here; the answer, tool calls, tokens and
+LiteLLM's cost (USD, None when LiteLLM has no price for the model) come back as a ProviderResponse.
 """
 
 import base64
 import json
 
-import requests
 
 from ai_interface.providers.base import (
 	BaseProvider,
@@ -50,7 +46,7 @@ def _strict_ready(schema) -> bool:
 	return True
 
 
-class OpenAICompatibleProvider(BaseProvider):
+class LiteLLMProvider(BaseProvider):
 	def chat(
 		self,
 		messages: list[dict],
@@ -68,7 +64,7 @@ class OpenAICompatibleProvider(BaseProvider):
 			"max_tokens": max_tokens,
 			"temperature": temperature,
 		}
-		data = self._post(self._chat_url(api_base_url), payload, credential, timeout)
+		data = self._post(payload, credential, api_base_url, timeout)
 		return self._to_response(data, model)
 
 	def vision(
@@ -112,10 +108,10 @@ class OpenAICompatibleProvider(BaseProvider):
 			"messages": vision_messages,
 			"max_tokens": max_tokens,
 		}
-		data = self._post(self._chat_url(api_base_url), payload, credential, timeout)
+		data = self._post(payload, credential, api_base_url, timeout)
 		return self._to_response(data, model)
 
-	FEATURES = frozenset({"system", "json", "tools"})
+	FEATURES = frozenset({"system", "json", "tools", "effort"})
 
 	def complete(
 		self,
@@ -142,6 +138,9 @@ class OpenAICompatibleProvider(BaseProvider):
 					"strict": _strict_ready(request.output_schema),
 				},
 			}
+		if request.effort:
+			# LiteLLM's name for it; "xhigh" / "max" are the highest a model takes here
+			payload["reasoning_effort"] = {"xhigh": "high", "max": "high"}.get(request.effort, request.effort)
 		if request.tools:
 			payload["tools"] = [
 				{
@@ -155,7 +154,7 @@ class OpenAICompatibleProvider(BaseProvider):
 				for t in request.tools
 				if not t.get("type")  # vendor server tools have no equivalent here
 			]
-		data = self._post(self._chat_url(api_base_url), payload, credential, timeout)
+		data = self._post(payload, credential, api_base_url, timeout)
 		choice = (data.get("choices") or [{}])[0]
 		message = choice.get("message") or {}
 		calls = []
@@ -196,86 +195,27 @@ class OpenAICompatibleProvider(BaseProvider):
 		# One "tool" message per call in this format.
 		return [{"role": "tool", "tool_call_id": r["id"], "content": r["content"]} for r in results]
 
-	def fetch_models(
-		self,
-		credential: str = "",
-		auth_type: str = "API Key",
-		api_base_url: str = "",
-	) -> list[dict]:
-		"""Discover model ids from the vendor.
+	def fetch_models(self, credential: str = "", auth_type: str = "API Key", api_base_url: str = "") -> list[dict]:
+		"""Models are Flow Models (added in the desk), never discovered here."""
+		return []
 
-		Returns ids and labels only. No vendor exposes pricing or context windows
-		here, so those are left for the catalog prefill and the admin — never
-		invented.
-		"""
-		models_path = self.config.get("models_path") or ""
-		if not models_path:
-			return []
-
-		base = (api_base_url or self.config.get("base_url") or "").rstrip("/")
-		url = f"{base}{models_path}"
-
-		response = requests.get(url, headers=self._headers(credential), timeout=30)
-		self._raise_for_status(response)
-
-		payload = response.json()
-		entries = payload.get("data") if isinstance(payload, dict) else payload
-		if not isinstance(entries, list):
-			raise ProviderHTTPError(f"Unexpected response from {url}: no model list found")
-
-		models = []
-		for entry in entries:
-			if isinstance(entry, str):
-				model_id, label = entry, entry
-			elif isinstance(entry, dict):
-				model_id = entry.get("id") or entry.get("model") or entry.get("name")
-				label = entry.get("display_name") or entry.get("name") or model_id
-			else:
-				continue
-			if model_id:
-				models.append({"model_id": model_id, "label": label})
-
-		return models
-
-	def _chat_url(self, api_base_url: str) -> str:
-		base = (api_base_url or self.config.get("base_url") or "").rstrip("/")
-		if not base:
-			raise ProviderHTTPError("No base URL configured for this provider.")
-		path = self.config.get("chat_path") or "/v1/chat/completions"
-		return f"{base}{path}"
-
-	def _headers(self, credential: str) -> dict:
-		header = self.config.get("auth_header") or "Authorization"
-		prefix = self.config.get("auth_prefix") or ""
-		return {
-			header: f"{prefix}{credential}",
-			"Content-Type": "application/json",
-			"Accept": "application/json",
-		}
-
-	def _post(self, url: str, payload: dict, credential: str, timeout: int) -> dict:
-		for key in self.config.get("unsupported_params") or []:
-			payload.pop(key, None)
-
-		response = requests.post(url, json=payload, headers=self._headers(credential), timeout=timeout)
-		self._raise_for_status(response)
+	def _post(self, payload: dict, credential: str, api_base_url: str, timeout: int) -> dict:
+		"""One LiteLLM call; the answer as a plain dict with LiteLLM's cost (USD, None when it has no price)."""
+		import litellm
 
 		try:
-			return response.json()
-		except ValueError as e:
-			raise ProviderHTTPError(
-				f"Could not decode JSON from {url}", response.status_code, response.text[:500]
-			) from e
-
-	def _raise_for_status(self, response):
-		if response.status_code < 400:
-			return
-		detail = response.text[:500]
-		raise ProviderHTTPError(
-			f"API error {response.status_code} from {response.url}: {detail}",
-			response.status_code,
-			detail,
-		)
+			response = litellm.completion(**payload, api_key=credential or None, api_base=api_base_url or None,
+										  timeout=timeout, drop_params=True)  # fmt: skip
+		except Exception as e:
+			# LiteLLM's exceptions carry the vendor's HTTP status; the caller classifies by it, never by the text
+			raise ProviderHTTPError(str(e), getattr(e, "status_code", None), str(e)[:500]) from e
+		data = response.model_dump() if hasattr(response, "model_dump") else dict(response)
+		try:
+			cost = litellm.completion_cost(completion_response=response)
+		except Exception:
+			cost = None
+		data["cost_usd"] = cost
+		return data
 
 	def _to_response(self, data: dict, requested_model: str) -> ProviderResponse:
 		choices = data.get("choices") or []
