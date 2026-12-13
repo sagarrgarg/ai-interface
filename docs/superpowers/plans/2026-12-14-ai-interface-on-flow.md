@@ -43,3 +43,12 @@ each entry is a **Flow Model** (`{"provider": <vendor>, "model": <Flow Model nam
 - [ ] 7. excom: test helpers (Flow Model fixture, scripted LiteLLM) and references to removed doctypes.
 - [ ] 8. Full suites ai_interface + excom on frappe.localhost; CLAUDE.md + handbook architecture updated; commit both
       repos (not pushed until the owner says).
+
+## Status 2026-12-14 (all steps done)
+
+- 4 done (d7ed1ea): services/flow_spend (caps before a Flow Run, cost to AI Call Log), opt-in Flow chat purge.
+- 5 done (6b3eeca): flow_tools.py — app_tools / read_app_tool / act_app_tool (confirmed); Flow synced them.
+- 7 done: excom 5263d54, b529fb0, 1f5ff7d, 23d185b. excom_ai 23/23 modules OK; thread suites OK with a temporary
+  WhatsApp seed (removed after). Full excom run: only the known baseline left (test_ads_bills 22, test_role_tiers 2,
+  test_auto_ack 1).
+- 8 done: ai_interface 72/72 on frappe.localhost; CLAUDE.md rewritten for Flow; allow_tests back to false.

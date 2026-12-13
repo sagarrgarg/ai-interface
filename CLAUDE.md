@@ -44,46 +44,42 @@ pre-commit run --all-files
 - **JSON**: spaces (indent 2)
 - Pre-commit hooks enforce all of the above
 
-## Architecture
+## Architecture (on Frappe Flow since 2026-12-14)
+
+Frappe Flow (Frappe ≥ 16.65) is the AI platform: Flow Provider holds each vendor's API key, Flow Model names a model,
+LiteLLM reaches every vendor, and Flow's launcher, sessions and agents are the chat. AI Interface is the thin layer
+apps call for what Flow does not do: typed one-shot calls (generate, vision, query, chat.run with JSON schema and
+tools, batch), the audit log, routing rules, budgets, privacy and evals.
 
 ```
 ai_interface/
-  providers/            # Multi-provider abstraction
-    base.py             # BaseProvider ABC + ProviderResponse + ProviderHTTPError
-    openai_compatible.py # Generic adapter for any OpenAI-format vendor
-    anthropic_provider.py
-    claude_code_provider.py
-    __init__.py         # Resolver - reads AI Provider Type, imports adapter_path
-  services/             # White-labeled API — what consumer apps import
-    ai_client.py        # Core dispatcher: resolve provider, enqueue/execute, log
-    generator.py        # generate(prompt/template, context) → text
-    vision.py           # extract(file_url, prompt) → extracted text
-    query_engine.py     # query(question) → NL answer from ERPNext data
-    chat.py             # run(): system + messages, JSON schema, tools (ai_tools hook), caching, effort
-    batch.py            # submit() many requests at the batch discount; poll, results, on_complete
-    evals.py            # eval sets: golden cases, checks, scores, gate() before trusting a change
-    privacy.py          # redaction of stored prompts and nightly retention purge
-    budget.py           # spend caps: global, per app, per user, per caller scope
-  ai_interface/         # Frappe module — doctypes
-    doctype/
-      ai_settings/      # Single: default provider, model, timeouts, base currency
-      ai_provider/      # One per provider: API key, models, base URL
-      ai_provider_type/ # Vendor wire config: adapter path, endpoints, auth header
-      ai_provider_model/ # Child table: model ID, capabilities, token rates
-      ai_prompt_template/ # Versioned Jinja templates for prompts
-      ai_call_log/      # Full audit trail: prompt, response, tokens, cost
-  hooks.py
-  patches/
+  providers/
+    base.py               # BaseProvider, CompletionRequest, ProviderResponse, ProviderHTTPError
+    litellm_provider.py   # the one adapter: litellm.completion, cost from litellm.completion_cost (USD)
+    claude_code_provider.py  # DISABLED (Claude subscription via CLI), kept for later; see its header
+    __init__.py           # adapter(): LiteLLMProvider (a test may install a scripted one)
+  services/
+    flow_models.py        # Flow Model -> call target (model_id, key, base URL); capability check by LiteLLM catalog
+    router.py             # chain of Flow Models: caller -> template -> routing rules -> AI Settings default (+ vision model)
+    ai_client.py, generator.py, vision.py, query_engine.py, chat.py, batch.py (background job), evals.py,
+    privacy.py (retention purge; opt-in purge of Flow chat text), budget.py
+    flow_spend.py         # Flow Runs: refused over a blocking cap; cost written once to AI Call Log
+  flow_tools.py           # apps' ai_tools for Flow agents: app_tools, read_app_tool, act_app_tool (confirmed)
+  ai_interface/doctype/   # AI Settings, AI Routing Rule, AI Prompt Template, AI Call Log, AI Batch,
+                          # AI App Budget/Policy, AI Scope Budget, AI Eval Set/Case/Run/Result
+  patches/v2_0/move_providers_to_flow.py  # old AI Providers -> Flow Providers/Models (logged)
 ```
 
 ## Key Design Decisions
 
-- **Async by default**: All calls go through `frappe.enqueue()`, return an AI Call Log name (job ID). Consumer listens via `frappe.realtime` or polls. Pass `sync=True` for immediate response.
-- **Nothing about a vendor lives in code.** A provider type is an **AI Provider Type** record holding the adapter path, base URL, chat/models paths, auth header and prefix, billing currency and rejected parameters. There is no registry dict and no static model or price table - adding a vendor that speaks the OpenAI format (Sarvam, Groq, Together, Mistral, DeepSeek, OpenRouter, Ollama, vLLM) is **configuration, not a commit**. Only a genuinely different wire protocol needs a new adapter class, and even that is registered by a record, so another app can ship its own.
-- **Model catalogs are discovered, never hardcoded.** `fetch_models` reads the listing endpoint, then **merges** by `model_id`: rates a human typed are stamped `Manual` and never overwritten, models the vendor drops are disabled rather than deleted (old call logs still cost against them), and blanks are prefilled from the optional **Pricing Source URL** - clear that field and no outbound catalog call is made at all. Anything still unpriced is flagged, so a zero cost reads as *unknown*, not *free*.
-- **Errors classify by HTTP status**, not by matching vendor error text, so a reworded provider message cannot silently reshuffle the dashboard.
-- **Cost is stored twice, on purpose.** `cost` is what the provider billed, in *its* currency (Sarvam INR, Anthropic USD). `base_cost` is the same amount converted once, at call time, into the single `base_currency` from AI Settings, with the rate snapshotted onto the row. Every dashboard total aggregates `base_cost`; the display-currency picker converts that at read time, so switching the view is a lens over history and never a rewrite of it. A rate that cannot be resolved stores **0, never a silent 1.0** — treating ₹100 as $100 is the failure this design exists to prevent — and those calls are surfaced as *"missing from every cost total"* rather than quietly under-reported.
-- **Resolution chain**: caller override → template override → AI Settings default (for both provider and model).
+- **Keys and models live in Frappe Flow**, never here: add a Flow Provider (API key) and Flow Models, then pick
+  AI Settings' default (and vision) model. Routing rules and templates name Flow Models.
+- **Cost** is LiteLLM's price in USD on each call (`cost`), converted once at call time into AI Settings' base currency
+  (`base_cost`, rate snapshotted). A rate that cannot be resolved stores 0, never 1.0. A model LiteLLM cannot price
+  costs 0. Flow Runs are costed the same way (services/flow_spend.py).
+- **Errors classify by HTTP status**, not vendor text.
+- **Not supported through LiteLLM**: vendor server tools (e.g. Anthropic web_search) are refused clearly; the vendor
+  batch discount is gone (batches run as a background job).
 - **Consumer pattern**: `from ai_interface.services.generator import generate` — never import from `providers/`.
 
 ## Consumer Integration Example
