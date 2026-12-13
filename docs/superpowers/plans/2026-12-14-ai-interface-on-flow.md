@@ -34,7 +34,12 @@ each entry is a **Flow Model** (`{"provider": <vendor>, "model": <Flow Model nam
       service_user.DOMAIN -> "ai-agents.example", DOMAINS keeps old ".invalid", LIKE "%@ai-agents.%" used in
       needs_you.py + mail.py; test_ai_records asserts .example. excom_ai modules: 20 OK; FAILING (check if caused by
       us): test_templates.test_the_code_checks ("a real customer" — data?), test_voice
-      test_a_turn_that_outlives_the_call_does_not_bring_it_back, test_writer FIXED (excom 2bd: cleanup order, ERPNext 16.63). excom committed 5263d54 + writer fix. Then excom/excom/tests (test_core_flows uses AI Provider).
+      test_a_turn_that_outlives_the_call_does_not_bring_it_back, test_writer FIXED (excom 2bd: cleanup order, ERPNext 16.63). excom committed 5263d54 + b529fb0 (writer fix).
+      OPEN, not AI (AI mocked / no AI in path): test_templates.test_the_code_checks ("a real customer": _real_values
+      finds the customer in console but check_body returns [] inside the test — look for a patch in the test class);
+      test_voice.test_a_turn_that_outlives_the_call_does_not_bring_it_back (runner.ai patched; DoesNotExistError no
+      longer raised after the call ended — Frappe 16.65 cache?). NEXT: excom/excom/tests (test_core_flows: AI
+      Provider refs), then steps 4, 5, 8; allow_tests back to False on frappe.localhost at the end. Then excom/excom/tests (test_core_flows uses AI Provider).
 - [ ] 7. excom: test helpers (Flow Model fixture, scripted LiteLLM) and references to removed doctypes.
 - [ ] 8. Full suites ai_interface + excom on frappe.localhost; CLAUDE.md + handbook architecture updated; commit both
       repos (not pushed until the owner says).
