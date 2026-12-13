@@ -27,6 +27,13 @@ doc_events = {
 	},
 }
 
+# Apps' ai_tools for Frappe Flow's agents (flow_tools.py).
+flow_tools = [
+	"ai_interface.flow_tools.app_tools",
+	"ai_interface.flow_tools.read_app_tool",
+	"ai_interface.flow_tools.act_app_tool",
+]
+
 # Apps declare the callables their eval sets may run (services/evals.py):
 # ai_eval_targets = ["myapp.evals.classify_reply", "myapp.evals.*"]
 
