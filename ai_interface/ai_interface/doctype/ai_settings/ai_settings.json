@@ -6,8 +6,8 @@
   "engine": "InnoDB",
   "field_order": [
     "intro_html",
-    "default_provider",
     "default_model",
+    "vision_model",
     "column_break_1",
     "api_call_timeout",
     "max_output_tokens",
@@ -59,19 +59,19 @@
       "options": "<div class=\"alert alert-info\" style=\"margin-bottom:15px\"><b>How this works.</b> Consumer apps (Excom, DocPulse, BNS, etc.) call <code>generate()</code>, <code>extract()</code>, or <code>query()</code> without naming a provider. The dispatcher resolves: <b>caller override → template override → these defaults</b>. Set sensible defaults here once; consumers stay provider-agnostic.<br><br><b>Quick recommended setup:</b><br>1. Create an <b>AI Provider</b> (Claude Code for Pro plan, or Anthropic with an API key)<br>2. Click <b>Fetch Models</b> in the provider doc<br>3. Set <b>Default Provider</b> + <b>Default Model</b> below<br>4. Leave timeouts/tokens at defaults unless you have a reason to change<br>5. Keep <b>Enable Logging</b> on — needed for cost tracking and async result delivery</div>"
     },
     {
-      "fieldname": "default_provider",
-      "fieldtype": "Link",
-      "label": "Default Provider",
-      "options": "AI Provider",
-      "reqd": 1,
-      "description": "Which AI Provider runs calls when the consumer app doesn't specify one. Pick the cheapest provider that meets your latency + capability needs. For Claude Pro/Max subscribers: use a provider with type 'Anthropic' + Auth Token (OAuth) — fastest path. For pay-as-you-go: 'Anthropic' + API Key. For zero-config local routing: 'Claude Code' (shells out to CLI, slower)."
-    },
-    {
       "fieldname": "default_model",
-      "fieldtype": "Data",
+      "fieldtype": "Link",
       "label": "Default Model",
       "reqd": 1,
-      "description": "Model ID from the provider's catalog (e.g. claude-sonnet-4-5, claude-opus-4-7, claude-haiku-4-5). Sonnet = balanced default (good quality, ~$3/M input). Opus = highest quality, ~5x cost. Haiku = cheapest + fastest, use for high-volume low-stakes calls (vision OCR, classification). Must match a model_id listed inside the chosen Default Provider."
+      "description": "The Flow Model that serves a call no routing rule or caller names. Add models in the desk: Flow Provider (API key), then Flow Model.",
+      "options": "Flow Model"
+    },
+    {
+      "fieldname": "vision_model",
+      "fieldtype": "Link",
+      "options": "Flow Model",
+      "label": "Vision Model",
+      "description": "The Flow Model for calls that send images or PDFs when the default model cannot read them."
     },
     {
       "fieldname": "column_break_1",

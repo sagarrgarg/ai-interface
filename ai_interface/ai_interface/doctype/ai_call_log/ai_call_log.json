@@ -82,9 +82,8 @@
     },
     {
       "fieldname": "provider",
-      "fieldtype": "Link",
-      "label": "Provider",
-      "options": "AI Provider",
+      "fieldtype": "Data",
+      "label": "Vendor",
       "read_only": 1
     },
     {

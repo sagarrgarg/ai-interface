@@ -9,7 +9,6 @@
     "function_type",
     "calling_app",
     "column_break_1",
-    "provider",
     "model",
     "priority"
   ],
@@ -44,21 +43,14 @@
       "fieldtype": "Column Break"
     },
     {
-      "fieldname": "provider",
-      "fieldtype": "Link",
-      "in_list_view": 1,
-      "label": "Provider",
-      "options": "AI Provider",
-      "reqd": 1,
-      "columns": 2
-    },
-    {
       "fieldname": "model",
-      "fieldtype": "Data",
+      "fieldtype": "Link",
       "in_list_view": 1,
       "label": "Model",
       "columns": 2,
-      "description": "Leave blank to auto-pick the cheapest model on this provider that meets the call's requirements."
+      "description": "Leave blank to auto-pick the cheapest model on this provider that meets the call's requirements.",
+      "options": "Flow Model",
+      "reqd": 1
     },
     {
       "default": "0",

@@ -9,7 +9,6 @@
     "category",
     "column_break_1",
     "model_override",
-    "provider_override",
     "section_template",
     "body",
     "section_meta",
@@ -42,16 +41,10 @@
     },
     {
       "fieldname": "model_override",
-      "fieldtype": "Data",
-      "description": "Force a specific model for this template. Leave blank to use default.",
-      "label": "Model Override"
-    },
-    {
-      "fieldname": "provider_override",
       "fieldtype": "Link",
-      "description": "Force a specific provider for this template. Leave blank to use default.",
-      "label": "Provider Override",
-      "options": "AI Provider"
+      "description": "Force a specific model for this template. Leave blank to use default.",
+      "label": "Model Override",
+      "options": "Flow Model"
     },
     {
       "fieldname": "section_template",
