@@ -14,11 +14,9 @@ class TestInstall(IntegrationTestCase):
 		for role in ("AI Manager", "AI User"):
 			self.assertTrue(frappe.db.exists("Role", role), role)
 
-	def test_no_provider_records_are_seeded(self):
-		def count():
-			return frappe.db.count("AI Provider Type") if frappe.db.exists("DocType", "AI Provider Type") else 0
-
-		before = count()
+	def test_no_model_is_seeded(self):
+		# models and keys are Frappe Flow's (Flow Provider, Flow Model); install never makes one
+		before = frappe.db.count("Flow Model")
 		install.after_install()
 		install.after_migrate()
-		self.assertEqual(count(), before)
+		self.assertEqual(frappe.db.count("Flow Model"), before)

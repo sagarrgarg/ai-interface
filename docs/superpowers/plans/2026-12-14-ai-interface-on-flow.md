@@ -23,17 +23,12 @@ each entry is a **Flow Model** (`{"provider": <vendor>, "model": <Flow Model nam
 - [ ] 4. Budgets on Flow Runs (`doc_events` "Flow Run": before_insert refuse over cap; on_update record cost);
       privacy opt-in purge of Flow Session Message text.
 - [ ] 5. `ai_tools` hook → Flow tools adapter (`flow_tools` entries generated for each app tool).
-- [ ] 6. IN PROGRESS: patches/v2_0/move_providers_to_flow.py WRITTEN (uncommitted; list it under [pre_model_sync] in
-      patches.txt; remove from patches.txt + delete files: create_default_provider_types, create_default_providers,
-      sarvam_chat_path_v1, assistant_defaults, health_check_defaults). Then delete doctype folders ai_provider,
-      ai_provider_model, ai_provider_type, ai_chat_conversation, ai_chat_message; api/assistant.py; public/js/assistant.js,
-      public/css/assistant.css; hooks.py app_include_js/css, has_permission + permission_query for AI Chat Conversation,
-      scheduler clear_old_conversations; providers/anthropic_provider.py; AI Settings fields enable_assistant,
-      assistant_show_query (keep assistant_max_doctypes / assistant_denied_doctypes: query_engine reads them);
-      claude_code_provider.py header "disabled; to bring back: …". Migrate frappe.localhost, run suite. Remove AI Provider, AI Provider Model, AI Provider Type, AI Chat Conversation, AI Chat Message,
-      `api/assistant.py`, `providers/anthropic_provider.py`, `providers/openai_compatible.py`, the provider resolver;
-      keep `providers/claude_code_provider.py` disabled (header: how to turn it back on). Migration patch (AI Provider
-      with key → Flow Provider / Models; Claude Code listed as not migrated). Dashboard on the call log's vendor/model.
+- [x] 6. Done: AI Provider / Provider Model / Provider Type / Chat Conversation / Chat Message doctypes, the desk
+      assistant (api, js, css, rate_limit), anthropic adapter and 5 seeding patches removed; patches/v2_0/
+      move_providers_to_flow (pre_model_sync) moves keyed providers' enabled models to Flow and logs what it did not
+      move; Frappe's orphan removal drops the DocType records, tables stay. claude_code_provider kept, disabled, with a
+      header on bringing it back. frappe.localhost migrated; suite 61 OK. No unit test for the patch (old tables only
+      on old sites) — verified on frappe.localhost's real old data. NEXT: 7 (excom), then 4, 5, 8.
 - [ ] 7. excom: test helpers (Flow Model fixture, scripted LiteLLM) and references to removed doctypes.
 - [ ] 8. Full suites ai_interface + excom on frappe.localhost; CLAUDE.md + handbook architecture updated; commit both
       repos (not pushed until the owner says).

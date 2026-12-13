@@ -6,7 +6,7 @@ its key and base come from Flow (`model_config`: the model's own, else its provi
 model catalog; a model the catalog does not know is allowed (refusing a model the vendor would accept is worse than
 trusting the configuration). Cost is LiteLLM's, in USD (providers/litellm_provider.py).
 
-The target keeps the few attributes the call path read off an AI Provider before (get_credential, api_base_url,
+The target keeps the few attributes the call path read off an AI Provider (removed 2026-12-14) before (get_credential, api_base_url,
 provider_type, currency, record_health), so the services did not have to change shape.
 """
 

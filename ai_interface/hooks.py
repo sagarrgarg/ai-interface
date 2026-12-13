@@ -17,18 +17,7 @@ default_log_clearing_doctypes = {
 	"AI Call Log": 90,
 }
 
-# The site assistant widget. Loaded on every desk page, but renders nothing
-# until the server confirms this user is allowed to use it.
-app_include_js = "/assets/ai_interface/js/assistant.js"
-app_include_css = "/assets/ai_interface/css/assistant.css"
-
-has_permission = {
-	"AI Chat Conversation": "ai_interface.ai_interface.doctype.ai_chat_conversation.ai_chat_conversation.has_permission",
-}
-
-permission_query_conditions = {
-	"AI Chat Conversation": "ai_interface.ai_interface.doctype.ai_chat_conversation.ai_chat_conversation.get_permission_query_conditions",
-}
+# The desk assistant and its conversations are Frappe Flow's (its launcher, sessions and agents) since 2026-12-14.
 
 # Apps declare the callables their eval sets may run (services/evals.py):
 # ai_eval_targets = ["myapp.evals.classify_reply", "myapp.evals.*"]
@@ -41,7 +30,6 @@ scheduler_events = {
 		],
 	},
 	"daily": [
-		"ai_interface.ai_interface.doctype.ai_chat_conversation.ai_chat_conversation.clear_old_conversations",
 		# Empty prompt and answer text past its retention; rows and cost stay (services/privacy.py).
 		"ai_interface.services.privacy.purge_payloads",
 	],

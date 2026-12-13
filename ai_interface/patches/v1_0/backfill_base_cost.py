@@ -27,10 +27,11 @@ def execute():
 
 	# Providers created before Stage 3 have no billing currency; they were all
 	# priced in USD, so that is what they are, not the site's base currency.
-	frappe.db.sql(
-		"UPDATE `tabAI Provider` SET currency = %s WHERE currency IS NULL OR currency = ''",
-		(DEFAULT_BASE_CURRENCY,),
-	)
+	if frappe.db.table_exists("AI Provider"):  # gone since AI Interface moved onto Frappe Flow (2026-12-14)
+		frappe.db.sql(
+			"UPDATE `tabAI Provider` SET currency = %s WHERE currency IS NULL OR currency = ''",
+			(DEFAULT_BASE_CURRENCY,),
+		)
 
 	frappe.db.sql(
 		"""

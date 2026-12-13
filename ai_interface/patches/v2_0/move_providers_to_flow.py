@@ -22,28 +22,37 @@ def execute():
 	if not frappe.db.table_exists("AI Provider"):
 		return
 	moved, skipped, models = [], [], {}
+	types = {}
+	if frappe.db.table_exists("AI Provider Type"):
+		types = {t.name: t for t in frappe.db.sql(
+			"SELECT name, default_base_url, no_credential FROM `tabAI Provider Type`", as_dict=True)}  # fmt: skip
 	for p in frappe.db.sql("SELECT name, provider_type, enabled, api_base_url FROM `tabAI Provider`", as_dict=True):
 		kind = (p.provider_type or "").strip().lower()
+		ptype = types.get(p.provider_type) or frappe._dict()
+		p.api_base_url = (p.api_base_url or ptype.default_base_url or "").strip()
 		if any(word in kind for word in NOT_MOVABLE) or "subscription" in p.name.lower():
 			skipped.append(f"{p.name}: the Claude subscription has no API key for Flow")
 			continue
 		key = get_decrypted_password("AI Provider", p.name, "api_key", raise_exception=False)
 		vendor = VENDORS.get(kind)
-		if not vendor and not p.api_base_url:
-			skipped.append(f"{p.name}: no vendor Flow knows and no base URL")
+		if not vendor and not p.api_base_url.startswith(("http://", "https://")):
+			skipped.append(f"{p.name}: no vendor Flow knows and no web address for it ({p.api_base_url or 'none'})")
 			continue
-		if not key and vendor:
+		if not key and not ptype.no_credential:
 			skipped.append(f"{p.name}: no API key")
+			continue
+		rows = frappe.db.sql(
+			"SELECT model_id FROM `tabAI Provider Model` WHERE parent = %s AND enabled = 1 AND IFNULL(model_id, '') != ''",
+			p.name, as_dict=True,
+		)  # fmt: skip
+		if not rows:
+			skipped.append(f"{p.name}: no enabled model")
 			continue
 		flow_vendor = vendor or "custom_openai"
 		if not frappe.db.exists("Flow Provider", flow_vendor):
 			frappe.get_doc({"doctype": "Flow Provider", "provider": flow_vendor, "api_key": key or None,
 							"base_url": None if vendor else p.api_base_url,
 							"enabled": int(bool(p.enabled))}).insert(ignore_permissions=True)  # fmt: skip
-		rows = frappe.db.sql(
-			"SELECT model_id FROM `tabAI Provider Model` WHERE parent = %s AND enabled = 1 AND IFNULL(model_id, '') != ''",
-			p.name, as_dict=True,
-		)  # fmt: skip
 		for row in rows:
 			prefix = flow_vendor if vendor else "openai"
 			model_id = row.model_id if row.model_id.startswith(f"{prefix}/") else f"{prefix}/{row.model_id}"

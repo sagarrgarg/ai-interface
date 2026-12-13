@@ -1,3 +1,14 @@
+"""DISABLED since 2026-12-14 — kept on the owner's word ("keep the subscription code commented for future purposes").
+
+AI Interface now reaches every model through Frappe Flow (Flow Provider API keys, Flow Models, LiteLLM): nothing
+imports this module and no call can reach it. It ran a Claude subscription through the `claude` CLI, isolated, with
+the token saved by hand.
+
+To bring it back: make `ai_interface.providers.adapter()` return `ClaudeCodeProvider()` for a chosen Flow Model (say,
+model_id "claude-code/<model>"), give that model the subscription token as its API key, and restore its tests from git
+(`git show a582629^:ai_interface/tests/test_chat.py`, the `test_claude_cli_*` tests).
+"""
+
 import json
 import os
 import shutil

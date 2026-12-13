@@ -200,8 +200,6 @@ class TestEvalCosts(FrappeTestCase):
 	def tearDownClass(cls):
 		cleanup_evals()
 		cleanup()
-		if frappe.db.exists("AI Provider Type", TYPE_EVAL):
-			frappe.delete_doc("AI Provider Type", TYPE_EVAL, force=True, ignore_permissions=True)
 		frappe.db.commit()
 		super().tearDownClass()
 
