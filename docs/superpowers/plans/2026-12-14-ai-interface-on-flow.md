@@ -29,6 +29,12 @@ each entry is a **Flow Model** (`{"provider": <vendor>, "model": <Flow Model nam
       move; Frappe's orphan removal drops the DocType records, tables stay. claude_code_provider kept, disabled, with a
       header on bringing it back. frappe.localhost migrated; suite 61 OK. No unit test for the patch (old tables only
       on old sites) — verified on frappe.localhost's real old data. NEXT: 7 (excom), then 4, 5, 8.
+- [ ] 7. IN PROGRESS (excom, uncommitted): setup_guide/_provider + test-run, excom_ads/connections, builder/brief.ai_ready
+      now read AI Settings.default_model + Flow Model/Provider. Frappe 16.65 refuses new users on `.invalid`: excom
+      service_user.DOMAIN -> "ai-agents.example", DOMAINS keeps old ".invalid", LIKE "%@ai-agents.%" used in
+      needs_you.py + mail.py; test_ai_records asserts .example. excom_ai modules: 20 OK; FAILING (check if caused by
+      us): test_templates.test_the_code_checks ("a real customer" — data?), test_voice
+      test_a_turn_that_outlives_the_call_does_not_bring_it_back, test_writer FIXED (excom 2bd: cleanup order, ERPNext 16.63). excom committed 5263d54 + writer fix. Then excom/excom/tests (test_core_flows uses AI Provider).
 - [ ] 7. excom: test helpers (Flow Model fixture, scripted LiteLLM) and references to removed doctypes.
 - [ ] 8. Full suites ai_interface + excom on frappe.localhost; CLAUDE.md + handbook architecture updated; commit both
       repos (not pushed until the owner says).
